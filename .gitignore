@@ -13,3 +13,6 @@ venv/
 build/
 dist/
 *.spec
+
+# Instructions for Claude Code (kept locally, not in the repo)
+CLAUDE.MD
