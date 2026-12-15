@@ -1,0 +1,15 @@
+# Local data: your personal car records stay on this computer
+carlog.db
+
+# Python's compiled cache files, recreated automatically
+__pycache__/
+*.pyc
+
+# Virtual environments, if you make one later
+.venv/
+venv/
+
+# Packaged .exe builds (feature 5)
+build/
+dist/
+*.spec
