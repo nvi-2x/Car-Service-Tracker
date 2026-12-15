@@ -1,6 +1,14 @@
 import sqlite3
+import sys
+from pathlib import Path
 
-DB_FILE = "carlog.db"
+# Keep the database next to the program, wherever it was started from.
+if getattr(sys, "frozen", False):                 # running as a packaged .exe (feature 5)
+    APP_FOLDER = Path(sys.executable).parent      # the folder the .exe is in
+else:                                             # running from source code
+    APP_FOLDER = Path(__file__).resolve().parent  # the folder db.py is in
+
+DB_FILE = APP_FOLDER / "carlog.db"  # "/" joins path parts
 
 # The checkboxes shown under "Services". Edit this list to change them.
 SERVICE_OPTIONS = [

@@ -197,6 +197,24 @@ class ServiceDialog(QDialog):
         )
 
 
+def edit_service_entry(parent, service_id, car_name):
+    """Open the edit form for one entry. Returns True if it was saved.
+    Shared by the main window's history list and the Manage services window."""
+    dialog = ServiceDialog(car_name, 0, parent, service=db.get_service(service_id))
+    if dialog.exec():
+        db.update_service(service_id, *dialog.values())
+        return True
+    return False
+
+
+def delete_service_entry(parent, service_id, line):
+    """Ask, then delete one entry. Returns True if it was deleted."""
+    if confirm(parent, "Delete service", f"Delete this entry?\n\n{line}"):
+        db.delete_service(service_id)
+        return True
+    return False
+
+
 class ManageServicesDialog(QDialog):
     """Lists one car's service entries, with buttons to edit or delete them."""
 
@@ -247,12 +265,7 @@ class ManageServicesDialog(QDialog):
 
     def edit_service(self):
         service_id = self.selected_service_id()
-        if service_id is None:
-            return
-        service = db.get_service(service_id)
-        dialog = ServiceDialog(self.nickname, 0, self, service=service)
-        if dialog.exec():
-            db.update_service(service_id, *dialog.values())
+        if service_id is not None and edit_service_entry(self, service_id, self.nickname):
             self.refresh()
 
     def delete_service(self):
@@ -260,8 +273,7 @@ class ManageServicesDialog(QDialog):
         if service_id is None:
             return
         line = self.service_list.currentItem().text()
-        if confirm(self, "Delete service", f"Delete this entry?\n\n{line}"):
-            db.delete_service(service_id)
+        if delete_service_entry(self, service_id, line):
             self.refresh()
 
 
@@ -289,6 +301,9 @@ class MainWindow(QMainWindow):
 
         self.history_label = QLabel("Service history")
         self.history_list = QListWidget()
+        self.history_list.itemDoubleClicked.connect(self.edit_history_service)
+        self.history_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.history_list.customContextMenuRequested.connect(self.show_service_menu)
 
         layout = QVBoxLayout()
         layout.addWidget(QLabel("Cars (double-click to add a service, right-click to edit)"))
@@ -336,9 +351,44 @@ class MainWindow(QMainWindow):
             self.history_label.setText("Service history")
             return
         car_id, nickname = car
-        self.history_label.setText(f"Service history: {nickname}")
-        for _, *details in db.get_services(car_id):  # "_" = a value we don't need (the id)
-            self.history_list.addItem(format_service_line(*details))
+        self.history_label.setText(
+            f"Service history: {nickname}   (double-click to edit, right-click for more)"
+        )
+        for service_id, *details in db.get_services(car_id):
+            item = QListWidgetItem(format_service_line(*details))
+            item.setData(Qt.ItemDataRole.UserRole, service_id)  # hidden: which entry this is
+            self.history_list.addItem(item)
+
+    def selected_history_service_id(self):
+        item = self.history_list.currentItem()
+        return None if item is None else item.data(Qt.ItemDataRole.UserRole)
+
+    def show_service_menu(self, pos):
+        item = self.history_list.itemAt(pos)  # the line under the mouse, or None
+        if item is None:
+            return
+        self.history_list.setCurrentItem(item)
+        menu = QMenu(self)
+        menu.addAction("Edit service…", self.edit_history_service)
+        menu.addAction("Delete service…", self.delete_history_service)
+        menu.exec(self.history_list.mapToGlobal(pos))
+
+    def edit_history_service(self):
+        service_id = self.selected_history_service_id()
+        car = self.selected_car()
+        if service_id is None or car is None:
+            return
+        _, nickname = car
+        if edit_service_entry(self, service_id, nickname):
+            self.refresh_history()
+
+    def delete_history_service(self):
+        service_id = self.selected_history_service_id()
+        if service_id is None:
+            return
+        line = self.history_list.currentItem().text()
+        if delete_service_entry(self, service_id, line):
+            self.refresh_history()
 
     def show_car_menu(self, pos):
         item = self.car_list.itemAt(pos)  # the row under the mouse, or None
