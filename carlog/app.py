@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (
     QDialogButtonBox, QMessageBox, QDateEdit, QTimeEdit, QGroupBox,
     QGridLayout, QCheckBox, QLabel, QMenu, QRadioButton,
 )
-import db
+from carlog import db
 
 # Dates are saved as yyyy-MM-dd (sorts correctly) but shown like 15 Apr 2026.
 # dd = 2-digit day, MMM = short month name, yyyy = 4-digit year.
@@ -529,7 +529,8 @@ class MainWindow(QMainWindow):
             self.refresh_history()
 
 
-if __name__ == "__main__":
+def main():
+    """Start the app. Run it with:  python -m carlog  (or the .bat launcher)."""
     db.init_db()
     app = QApplication(sys.argv)
     window = MainWindow()

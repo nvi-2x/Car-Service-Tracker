@@ -1,5 +1,6 @@
 # Local data: your personal car records stay on this computer
-carlog.db
+data/
+*.db
 
 # Python's compiled cache files, recreated automatically
 __pycache__/

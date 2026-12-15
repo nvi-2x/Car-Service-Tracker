@@ -2,13 +2,15 @@ import sqlite3
 import sys
 from pathlib import Path
 
-# Keep the database next to the program, wherever it was started from.
-if getattr(sys, "frozen", False):                 # running as a packaged .exe (feature 5)
-    APP_FOLDER = Path(sys.executable).parent      # the folder the .exe is in
-else:                                             # running from source code
-    APP_FOLDER = Path(__file__).resolve().parent  # the folder db.py is in
+# Keep the database in a data/ folder next to the program, wherever it was started from.
+if getattr(sys, "frozen", False):                        # running as a packaged .exe (feature 5)
+    APP_FOLDER = Path(sys.executable).parent             # the folder the .exe is in
+else:                                                    # running from source code
+    APP_FOLDER = Path(__file__).resolve().parent.parent  # db.py is in carlog/; go up one
 
-DB_FILE = APP_FOLDER / "carlog.db"  # "/" joins path parts
+DATA_FOLDER = APP_FOLDER / "data"   # "/" joins path parts
+DATA_FOLDER.mkdir(exist_ok=True)    # create data/ if it isn't there yet
+DB_FILE = DATA_FOLDER / "carlog.db"
 
 # The starting "Services" checklist. It is copied into the service_options
 # table the first time the app runs; after that the list lives in the database
