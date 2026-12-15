@@ -10,8 +10,10 @@ else:                                             # running from source code
 
 DB_FILE = APP_FOLDER / "carlog.db"  # "/" joins path parts
 
-# The checkboxes shown under "Services". Edit this list to change them.
-SERVICE_OPTIONS = [
+# The starting "Services" checklist. It is copied into the service_options
+# table the first time the app runs; after that the list lives in the database
+# and is changed from the app (Add to checklist / right-click > Remove).
+DEFAULT_SERVICE_OPTIONS = [
     "Oil change",
     "Oil filter",
     "Brake job",
@@ -57,6 +59,8 @@ def drop_old_services_table(conn):
 def init_db():
     with get_connection() as conn:
         drop_old_services_table(conn)
+        # Remember whether the checklist table is new, so it is filled only once.
+        first_checklist = not column_names(conn, "service_options")
         conn.executescript("""
         CREATE TABLE IF NOT EXISTS cars (
             id INTEGER PRIMARY KEY,
@@ -85,10 +89,22 @@ def init_db():
             service_id INTEGER NOT NULL REFERENCES services(id),
             part_name TEXT NOT NULL
         );
+        -- The "Services" checklist. car_id NULL = shown for every car,
+        -- otherwise only for that one car.
+        CREATE TABLE IF NOT EXISTS service_options (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL,
+            car_id INTEGER REFERENCES cars(id)
+        );
         """)
         # Older databases were created before the vin column existed.
         if "vin" not in column_names(conn, "cars"):
             conn.execute("ALTER TABLE cars ADD COLUMN vin TEXT")
+        if first_checklist:
+            conn.executemany(
+                "INSERT INTO service_options (name) VALUES (?)",
+                [(name,) for name in DEFAULT_SERVICE_OPTIONS],  # (name,) is a 1-item tuple
+            )
 
 
 def add_car(nickname, make, model, year, vin=None):
@@ -132,7 +148,38 @@ def delete_car(car_id):
         conn.execute(f"DELETE FROM service_items WHERE service_id IN ({car_services})", (car_id,))
         conn.execute(f"DELETE FROM service_parts WHERE service_id IN ({car_services})", (car_id,))
         conn.execute("DELETE FROM services WHERE car_id = ?", (car_id,))
+        conn.execute("DELETE FROM service_options WHERE car_id = ?", (car_id,))
         conn.execute("DELETE FROM cars WHERE id = ?", (car_id,))
+
+
+def get_service_options(car_id):
+    """The checklist for one car: [(id, name, car_id), ...].
+    Items for every car come first (in the order added), then this car's own."""
+    with get_connection() as conn:
+        return conn.execute(
+            """
+            SELECT id, name, car_id FROM service_options
+            WHERE car_id IS NULL OR car_id = ?
+            ORDER BY car_id IS NOT NULL, id
+            """,
+            (car_id,),
+        ).fetchall()
+
+
+def add_service_option(name, car_id=None):
+    """Add a checklist item. car_id=None means "all cars". Returns the new id."""
+    with get_connection() as conn:
+        cursor = conn.execute(
+            "INSERT INTO service_options (name, car_id) VALUES (?, ?)", (name, car_id)
+        )
+        return cursor.lastrowid
+
+
+def delete_service_option(option_id):
+    """Remove an item from the checklist. Past service records keep it,
+    because they store the item's name, not a link to this table."""
+    with get_connection() as conn:
+        conn.execute("DELETE FROM service_options WHERE id = ?", (option_id,))
 
 
 def add_service(car_id, service_date, service_time, mileage, items):

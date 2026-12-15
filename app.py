@@ -4,7 +4,7 @@ from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QListWidget,
     QListWidgetItem, QPushButton, QDialog, QFormLayout, QLineEdit, QSpinBox,
     QDialogButtonBox, QMessageBox, QDateEdit, QTimeEdit, QGroupBox,
-    QGridLayout, QCheckBox, QLabel, QMenu,
+    QGridLayout, QCheckBox, QLabel, QMenu, QRadioButton,
 )
 import db
 
@@ -114,8 +114,9 @@ class ServiceDialog(QDialog):
     """Used for both adding and editing a service entry.
     service=None means "add"; pass (date, time, mileage, items) to edit."""
 
-    def __init__(self, car_name, last_mileage, parent=None, service=None):
+    def __init__(self, car_id, car_name, last_mileage, parent=None, service=None):
         super().__init__(parent)
+        self.car_id = car_id
         action = "Edit service" if service else "Add service"
         self.setWindowTitle(f"{action}: {car_name}")
 
@@ -133,20 +134,41 @@ class ServiceDialog(QDialog):
         self.time.setLocale(ENGLISH)  # so AP shows as AM/PM
         self.time.setDisplayFormat(TIME_DISPLAY)
 
-        # "Services" checklist: one checkbox per option, in two columns.
+        # "Services" box: the checklist, then Other, then "Add to checklist".
         services_box = QGroupBox("Services")
-        grid = QGridLayout(services_box)
-        self.boxes = []
-        for index, name in enumerate(db.SERVICE_OPTIONS):
-            box = QCheckBox(name)
-            self.boxes.append(box)
-            # index // 2 is the row (whole-number division), index % 2 the column
-            grid.addWidget(box, index // 2, index % 2)
+        services_layout = QVBoxLayout(services_box)
+
+        # The checkboxes live in their own grid so they can be rebuilt
+        # when an item is added or removed.
+        self.checklist_grid = QGridLayout()
+        self.boxes = []  # list of (option_id, name, checkbox)
+        services_layout.addLayout(self.checklist_grid)
+        self.build_checklist()
+
         self.other = QLineEdit()
-        self.other.setPlaceholderText("Not on the list? Separate several with commas")
-        next_row = (len(self.boxes) + 1) // 2
-        grid.addWidget(QLabel("Other:"), next_row, 0)
-        grid.addWidget(self.other, next_row, 1)
+        self.other.setPlaceholderText("One-off, not saved to the list. Separate several with commas")
+        other_row = QHBoxLayout()
+        other_row.addWidget(QLabel("Other:"))
+        other_row.addWidget(self.other)
+        services_layout.addLayout(other_row)
+
+        # Add an item to the checklist permanently.
+        self.new_option = QLineEdit()
+        self.new_option.setPlaceholderText("New checklist item")
+        # Radio buttons with the same parent allow only one to be chosen.
+        self.this_car_only = QRadioButton("This car only")
+        self.this_car_only.setChecked(True)
+        all_cars = QRadioButton("All cars")
+        add_button = QPushButton("Add")
+        add_button.clicked.connect(self.add_option)
+        add_row = QHBoxLayout()
+        add_row.addWidget(QLabel("Add to checklist:"))
+        add_row.addWidget(self.new_option)
+        add_row.addWidget(self.this_car_only)
+        add_row.addWidget(all_cars)
+        add_row.addWidget(add_button)
+        services_layout.addLayout(add_row)
+        services_layout.addWidget(QLabel("★ = this car only.  Right-click an item to remove it."))
 
         if service:
             self.fill_in(*service)
@@ -164,29 +186,92 @@ class ServiceDialog(QDialog):
         buttons.rejected.connect(self.reject)
         form.addRow(buttons)
 
+    def build_checklist(self, ticked=()):
+        """(Re)create the checkboxes from the database, two per row.
+        Names in `ticked` start ticked, so rebuilding doesn't lose your ticks."""
+        for _, _, box in self.boxes:
+            self.checklist_grid.removeWidget(box)
+            box.deleteLater()  # tell Qt to delete the old checkbox
+        self.boxes = []
+        for index, (option_id, name, option_car_id) in enumerate(
+            db.get_service_options(self.car_id)
+        ):
+            label = f"{name} ★" if option_car_id is not None else name
+            box = QCheckBox(label)
+            box.setChecked(name in ticked)
+            # Right-click a checkbox to remove it. "option_id=option_id" makes this
+            # lambda remember *this* item; without it, every box would use the last one.
+            box.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            box.customContextMenuRequested.connect(
+                lambda pos, option_id=option_id, name=name, box=box, car_only=option_car_id:
+                    self.show_option_menu(box, pos, option_id, name, car_only)
+            )
+            self.boxes.append((option_id, name, box))
+            # index // 2 is the row (whole-number division), index % 2 the column
+            self.checklist_grid.addWidget(box, index // 2, index % 2)
+
+    def checklist_names(self):
+        return [name for _, name, _ in self.boxes]
+
+    def ticked_names(self):
+        return [name for _, name, box in self.boxes if box.isChecked()]
+
+    def add_option(self):
+        name = self.new_option.text().strip()
+        if not name:
+            return
+        # Already on this car's checklist (ignoring capitals)? Just tick it.
+        for _, existing, box in self.boxes:
+            if existing.lower() == name.lower():
+                box.setChecked(True)
+                self.new_option.clear()
+                return
+        car_id = self.car_id if self.this_car_only.isChecked() else None
+        db.add_service_option(name, car_id)
+        self.build_checklist(ticked=self.ticked_names() + [name])
+        self.new_option.clear()
+
+    def show_option_menu(self, box, pos, option_id, name, car_only):
+        menu = QMenu(self)
+        remove = menu.addAction("Remove from checklist…")
+        if menu.exec(box.mapToGlobal(pos)) != remove:
+            return  # menu closed without choosing
+        where = "this car's checklist" if car_only is not None else "the checklist for ALL cars"
+        message = f"Remove \"{name}\" from {where}?\n\nPast service records keep it."
+        if confirm(self, "Remove checklist item", message):
+            db.delete_service_option(option_id)
+            self.build_checklist(ticked=self.ticked_names())
+
     def fill_in(self, service_date, service_time, mileage, items):
         """Put a saved entry's values into the form, for editing."""
         self.date.setDate(QDate.fromString(service_date, "yyyy-MM-dd"))
         self.time.setTime(QTime.fromString(service_time, "HH:mm"))
         self.mileage.setValue(mileage)
-        for box in self.boxes:
-            box.setChecked(box.text() in items)  # "in" checks if a value is in a list
-        # Anything saved that isn't a checkbox goes back into Other.
-        extras = [item for item in items if item not in db.SERVICE_OPTIONS]
+        for _, name, box in self.boxes:
+            box.setChecked(name in items)  # "in" checks if a value is in a list
+        # Anything saved that isn't on the checklist goes back into Other.
+        names = self.checklist_names()
+        extras = [item for item in items if item not in names]
         self.other.setText(", ".join(extras))
 
     def accept(self):
-        # Runs when Save is pressed. Only close the dialog if something is ticked.
+        # Runs when Save is pressed, or Enter is pressed in a text box.
+        # Enter in "Add to checklist" should add the item, not save the form.
+        if self.new_option.hasFocus():
+            self.add_option()
+            return
+        # Only close the dialog if something is ticked.
         if not self.items():
             QMessageBox.warning(self, "No services", "Tick at least one service, or fill in Other.")
             return
         super().accept()
 
     def items(self):
-        checked = [box.text() for box in self.boxes if box.isChecked()]
         # "Wipers, Headlight bulb" -> ["Wipers", "Headlight bulb"]; skip empty pieces
         extras = [part.strip() for part in self.other.text().split(",") if part.strip()]
-        return checked + extras
+        # dict.fromkeys drops repeats but keeps the order (in case an item is
+        # both ticked and typed in Other).
+        return list(dict.fromkeys(self.ticked_names() + extras))
 
     def values(self):
         return (
@@ -197,10 +282,10 @@ class ServiceDialog(QDialog):
         )
 
 
-def edit_service_entry(parent, service_id, car_name):
+def edit_service_entry(parent, service_id, car_id, car_name):
     """Open the edit form for one entry. Returns True if it was saved.
     Shared by the main window's history list and the Manage services window."""
-    dialog = ServiceDialog(car_name, 0, parent, service=db.get_service(service_id))
+    dialog = ServiceDialog(car_id, car_name, 0, parent, service=db.get_service(service_id))
     if dialog.exec():
         db.update_service(service_id, *dialog.values())
         return True
@@ -265,7 +350,7 @@ class ManageServicesDialog(QDialog):
 
     def edit_service(self):
         service_id = self.selected_service_id()
-        if service_id is not None and edit_service_entry(self, service_id, self.nickname):
+        if service_id is not None and edit_service_entry(self, service_id, self.car_id, self.nickname):
             self.refresh()
 
     def delete_service(self):
@@ -378,8 +463,8 @@ class MainWindow(QMainWindow):
         car = self.selected_car()
         if service_id is None or car is None:
             return
-        _, nickname = car
-        if edit_service_entry(self, service_id, nickname):
+        car_id, nickname = car
+        if edit_service_entry(self, service_id, car_id, nickname):
             self.refresh_history()
 
     def delete_history_service(self):
@@ -438,7 +523,7 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "No car selected", "Select a car first.")
             return
         car_id, nickname = car
-        dialog = ServiceDialog(nickname, db.get_last_mileage(car_id), self)
+        dialog = ServiceDialog(car_id, nickname, db.get_last_mileage(car_id), self)
         if dialog.exec():
             db.add_service(car_id, *dialog.values())  # * unpacks the tuple into arguments
             self.refresh_history()
